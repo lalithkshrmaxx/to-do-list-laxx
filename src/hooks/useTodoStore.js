@@ -1,0 +1,311 @@
+import { useState, useEffect, useCallback } from 'react';
+import { createStarterTasks, getTodayISO } from '../data/seedTasks.js';
+import { getTheme } from '../data/themes.js';
+import {
+  checkReminderPermission,
+  requestReminderPermission,
+  syncSmartReminders,
+  scheduleTaskTimerNotification,
+  cancelTaskTimerNotification,
+  notifyTimerFinishedInBrowser,
+} from '../lib/reminders.js';
+
+const STORAGE_KEYS = {
+  tasks: 'mudichu_tasks_v1',
+  theme: 'mudichu_theme_v1',
+  reminders: 'mudichu_reminders_v1',
+  timers: 'mudichu_timers_v1',
+};
+
+const DEFAULT_REMINDERS = {
+  enabled: true,
+  dailyTime: '20:00',
+};
+
+function loadJSON(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+export function useTodoStore() {
+  const [tasks, setTasks] = useState(() => {
+    const saved = loadJSON(STORAGE_KEYS.tasks, null);
+    return Array.isArray(saved) ? saved : createStarterTasks();
+  });
+
+  const [themeId, setThemeId] = useState(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.theme);
+      return getTheme(saved).id;
+    } catch {
+      return 'sapphire';
+    }
+  });
+
+  const [reminderSettings, setReminderSettings] = useState(() => ({
+    ...DEFAULT_REMINDERS,
+    ...loadJSON(STORAGE_KEYS.reminders, {}),
+  }));
+
+  const [reminderPermission, setReminderPermission] = useState(false);
+
+  const [timers, setTimers] = useState(() => loadJSON(STORAGE_KEYS.timers, {}));
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.timers, JSON.stringify(timers));
+    } catch {
+      // ignore
+    }
+  }, [timers]);
+
+  useEffect(() => {
+    checkReminderPermission().then(setReminderPermission).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.reminders, JSON.stringify(reminderSettings));
+    } catch {
+      // ignore quota errors
+    }
+  }, [reminderSettings]);
+
+  useEffect(() => {
+    syncSmartReminders(tasks, reminderSettings).catch(() => {});
+  }, [tasks, reminderSettings]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.tasks, JSON.stringify(tasks));
+    } catch {
+      // ignore quota errors
+    }
+  }, [tasks]);
+
+  useEffect(() => {
+    const meta = getTheme(themeId);
+    document.documentElement.setAttribute('data-theme', meta.id);
+    const themeTag = document.querySelector('meta[name="theme-color"]');
+    if (themeTag) themeTag.setAttribute('content', meta.themeColor);
+    try {
+      localStorage.setItem(STORAGE_KEYS.theme, meta.id);
+    } catch {
+      // ignore quota errors
+    }
+  }, [themeId]);
+
+  const addTask = useCallback((payload) => {
+    const title = String(payload.title || '').trim().slice(0, 140);
+    if (!title) return null;
+    const next = {
+      id: `t-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      title,
+      note: String(payload.note || '').trim().slice(0, 600),
+      category: payload.category || 'personal',
+      priority: payload.priority || 'medium',
+      dueDate: payload.dueDate ?? getTodayISO(),
+      reminderTime: payload.reminderTime || '',
+      timerMinutes: Math.max(0, Number(payload.timerMinutes) || 0),
+      pinned: Boolean(payload.pinned),
+      completed: false,
+      completedAt: null,
+      createdAt: Date.now(),
+      subtasks: Array.isArray(payload.subtasks) ? payload.subtasks : [],
+    };
+    setTasks((prev) => [next, ...prev]);
+    return next;
+  }, []);
+
+  const updateTask = useCallback((id, updates) => {
+    setTasks((prev) =>
+      prev.map((t) => {
+        if (t.id !== id) return t;
+        return {
+          ...t,
+          ...updates,
+          title:
+            updates.title !== undefined
+              ? String(updates.title).trim().slice(0, 140) || t.title
+              : t.title,
+          note:
+            updates.note !== undefined
+              ? String(updates.note).trim().slice(0, 600)
+              : t.note,
+        };
+      })
+    );
+  }, []);
+
+  const toggleTask = useCallback((id) => {
+    let toggledTo = false;
+    setTasks((prev) =>
+      prev.map((t) => {
+        if (t.id !== id) return t;
+        toggledTo = !t.completed;
+        return {
+          ...t,
+          completed: toggledTo,
+          completedAt: toggledTo ? Date.now() : null,
+        };
+      })
+    );
+    return toggledTo;
+  }, []);
+
+  const togglePin = useCallback((id) => {
+    setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, pinned: !t.pinned } : t)));
+  }, []);
+
+  const toggleSubtask = useCallback((taskId, subtaskId) => {
+    setTasks((prev) =>
+      prev.map((t) => {
+        if (t.id !== taskId) return t;
+        return {
+          ...t,
+          subtasks: (t.subtasks || []).map((st) =>
+            st.id === subtaskId ? { ...st, done: !st.done } : st
+          ),
+        };
+      })
+    );
+  }, []);
+
+  const deleteTask = useCallback((id) => {
+    let removed = null;
+    setTasks((prev) => {
+      removed = prev.find((t) => t.id === id) || null;
+      return prev.filter((t) => t.id !== id);
+    });
+    return removed;
+  }, []);
+
+  const restoreTask = useCallback((task) => {
+    if (!task) return;
+    setTasks((prev) => {
+      if (prev.some((t) => t.id === task.id)) return prev;
+      return [task, ...prev];
+    });
+  }, []);
+
+  const clearCompleted = useCallback(() => {
+    setTasks((prev) => prev.filter((t) => !t.completed));
+  }, []);
+
+  const updateReminderSettings = useCallback((partial) => {
+    setReminderSettings((prev) => ({ ...prev, ...partial }));
+  }, []);
+
+  const askReminderPermission = useCallback(async () => {
+    const granted = await requestReminderPermission();
+    setReminderPermission(granted);
+    if (granted) {
+      await syncSmartReminders(tasks, reminderSettings).catch(() => {});
+    }
+    return granted;
+  }, [tasks, reminderSettings]);
+
+  const startTaskTimer = useCallback(
+    (task) => {
+      if (!task) return;
+      const existing = timers[task.id];
+      const defaultSecs = (Number(task.timerMinutes) || 25) * 60;
+      const secs =
+        existing && !existing.running && existing.remainingSec > 0
+          ? existing.remainingSec
+          : defaultSecs;
+      const endAt = Date.now() + secs * 1000;
+      setNowMs(Date.now());
+      setTimers((prev) => ({
+        ...prev,
+        [task.id]: { remainingSec: secs, running: true, endAt },
+      }));
+      scheduleTaskTimerNotification(task.id, task.title, secs).catch(() => {});
+    },
+    [timers]
+  );
+
+  const pauseTaskTimer = useCallback((taskId) => {
+    setTimers((prev) => {
+      const cur = prev[taskId];
+      if (!cur || !cur.running) return prev;
+      const left = Math.max(0, Math.ceil((cur.endAt - Date.now()) / 1000));
+      return {
+        ...prev,
+        [taskId]: { remainingSec: left, running: false, endAt: null },
+      };
+    });
+    cancelTaskTimerNotification(taskId).catch(() => {});
+  }, []);
+
+  const resetTaskTimer = useCallback((task) => {
+    if (!task) return;
+    const defaultSecs = (Number(task.timerMinutes) || 25) * 60;
+    setTimers((prev) => ({
+      ...prev,
+      [task.id]: { remainingSec: defaultSecs, running: false, endAt: null },
+    }));
+    cancelTaskTimerNotification(task.id).catch(() => {});
+  }, []);
+
+  const tickTimers = useCallback(
+    (onFinish) => {
+      const hasRunning = Object.values(timers).some((t) => t?.running);
+      if (!hasRunning) return undefined;
+      const id = window.setInterval(() => {
+        const current = Date.now();
+        setNowMs(current);
+        const finishedIds = Object.entries(timers)
+          .filter(([, st]) => st?.running && st.endAt <= current)
+          .map(([tid]) => tid);
+        if (finishedIds.length > 0) {
+          setTimers((prev) => {
+            const copy = { ...prev };
+            finishedIds.forEach((tid) => {
+              copy[tid] = { remainingSec: 0, running: false, endAt: null };
+            });
+            return copy;
+          });
+          finishedIds.forEach((tid) => {
+            const t = tasks.find((x) => x.id === tid);
+            if (t) {
+              notifyTimerFinishedInBrowser(t.title);
+              onFinish?.(t);
+            }
+          });
+        }
+      }, 1000);
+      return () => window.clearInterval(id);
+    },
+    [timers, tasks]
+  );
+
+  return {
+    tasks,
+    themeId,
+    setThemeId,
+    reminderSettings,
+    reminderPermission,
+    timers,
+    nowMs,
+    startTaskTimer,
+    pauseTaskTimer,
+    resetTaskTimer,
+    tickTimers,
+    updateReminderSettings,
+    askReminderPermission,
+    addTask,
+    updateTask,
+    toggleTask,
+    togglePin,
+    toggleSubtask,
+    deleteTask,
+    restoreTask,
+    clearCompleted,
+  };
+}
