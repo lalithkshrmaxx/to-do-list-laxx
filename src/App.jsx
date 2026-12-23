@@ -18,16 +18,30 @@ import {
   Play,
   Pause,
   User,
+  Mic,
+  Flame,
+  Repeat,
+  Lock,
+  CalendarClock,
 } from 'lucide-react';
 import { useTodoStore } from './hooks/useTodoStore.js';
 import { useAuth } from './hooks/useAuth.js';
-import { CATEGORIES, PRIORITIES, getCategory, getPriority } from './data/themes.js';
-import { formatDueLabel, getTodayISO, isOverdue } from './data/seedTasks.js';
+import { CATEGORIES, PRIORITIES, getCategory, getPriority, getRepeatLabel } from './data/themes.js';
+import { formatDueLabel, getTodayISO, getOffsetISO, isOverdue, parseVoiceTaskText } from './data/seedTasks.js';
 import { SplashIntro } from './components/SplashIntro.jsx';
 import { TaskEditorPage } from './components/TaskEditorPage.jsx';
 import { ProgressRing } from './components/ProgressRing.jsx';
 import { ReminderModal } from './components/ReminderModal.jsx';
 import { AccountModal } from './components/AccountModal.jsx';
+import { StatsModal } from './components/StatsModal.jsx';
+import { ConfettiBurst } from './components/ConfettiBurst.jsx';
+import { AppLockSettingsModal, LockScreenOverlay } from './components/AppLockModal.jsx';
+import {
+  listenForVoiceTask,
+  isBiometricSupported,
+  promptBiometricUnlock,
+  triggerHaptic,
+} from './lib/mudichuBridge.js';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: Sparkles },
@@ -78,6 +92,9 @@ export default function App() {
     syncNow,
     reminderSettings,
     reminderPermission,
+    history,
+    lockSettings,
+    setLockSettings,
     timers,
     nowMs,
     startTaskTimer,
@@ -89,6 +106,8 @@ export default function App() {
     addTask,
     updateTask,
     toggleTask,
+    snoozeToTomorrow,
+    rescheduleOverdueToToday,
     togglePin,
     toggleSubtask,
     deleteTask,
@@ -107,6 +126,14 @@ export default function App() {
   const [quickCategory, setQuickCategory] = useState('personal');
   const [reminderOpen, setReminderOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
+  const [statsOpen, setStatsOpen] = useState(false);
+  const [lockOpen, setLockOpen] = useState(false);
+  const [locked, setLocked] = useState(() => Boolean(lockSettings.enabled && lockSettings.pin));
+  const [biometricAvailable, setBiometricAvailable] = useState(false);
+  const [voiceListening, setVoiceListening] = useState(false);
+  const [showConfetti, setShowConfetti] = useState(false);
+  const [swipeState, setSwipeState] = useState({ id: null, dx: 0 });
+  const touchStartRef = useRef(null);
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingTask, setEditingTask] = useState(null);
   const [popId, setPopId] = useState(null);
@@ -114,7 +141,30 @@ export default function App() {
   const today = getTodayISO();
 
   useEffect(() => {
+    isBiometricSupported().then(setBiometricAvailable).catch(() => {});
+  }, []);
+
+  const handleTryBiometric = useCallback(async () => {
+    try {
+      const ok = await promptBiometricUnlock();
+      if (ok) {
+        triggerHaptic('success');
+        setLocked(false);
+      }
+    } catch {
+      // user cancelled or unavailable; PIN pad remains visible
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!showSplash && locked && lockSettings.useBiometric && biometricAvailable) {
+      handleTryBiometric();
+    }
+  }, [showSplash, locked, lockSettings.useBiometric, biometricAvailable, handleTryBiometric]);
+
+  useEffect(() => {
     return tickTimers((finishedTask) => {
+      triggerHaptic('success');
       showToast(`Timer finished: ${finishedTask.title}`);
     });
   }, [tickTimers, showToast]);
@@ -122,6 +172,7 @@ export default function App() {
   const stats = useMemo(() => {
     const todayTasks = tasks.filter((t) => t.dueDate === today);
     const todayDone = todayTasks.filter((t) => t.completed).length;
+    const overdueCount = tasks.filter((t) => !t.completed && t.dueDate && t.dueDate < today).length;
     const totalPending = tasks.filter((t) => !t.completed).length;
     const highPending = tasks.filter((t) => !t.completed && t.priority === 'high').length;
     const totalDone = tasks.filter((t) => t.completed).length;
@@ -129,12 +180,39 @@ export default function App() {
     return {
       todayTotal: todayTasks.length,
       todayDone,
+      overdueCount,
       totalPending,
       highPending,
       totalDone,
       upcomingCount,
     };
   }, [tasks, today]);
+
+  const streakStats = useMemo(() => {
+    const last7Days = [];
+    let weekTotal = 0;
+    for (let i = -6; i <= 0; i++) {
+      const d = getOffsetISO(i);
+      const count = Number(history[d]) || 0;
+      weekTotal += count;
+      const [y, m, day] = d.split('-').map(Number);
+      const label = new Date(y, m - 1, day).toLocaleDateString('en-US', { weekday: 'narrow' });
+      last7Days.push({ date: d, count, label, isToday: i === 0 });
+    }
+
+    let currentStreak = 0;
+    const startOffset = (history[today] || 0) > 0 ? 0 : -1;
+    for (let i = startOffset; i >= -365; i--) {
+      if ((history[getOffsetISO(i)] || 0) > 0) currentStreak++;
+      else break;
+    }
+
+    const totalFromHistory = Object.values(history).reduce((s, n) => s + (Number(n) || 0), 0);
+    const totalCompleted = Math.max(totalFromHistory, stats.totalDone);
+    const bestStreak = Math.max(currentStreak, totalCompleted > 0 ? 1 : 0);
+
+    return { currentStreak, bestStreak, totalCompleted, last7Days, weekTotal };
+  }, [history, today, stats.totalDone]);
 
   const filteredTasks = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -184,16 +262,49 @@ export default function App() {
       category: quickCategory,
       dueDate: quickDate,
     });
+    triggerHaptic('light');
     setQuickTitle('');
     showToast('Task added');
   };
 
+  const handleVoiceQuickAdd = async () => {
+    setVoiceListening(true);
+    try {
+      const spoken = await listenForVoiceTask();
+      if (!spoken) return;
+      const parsed = parseVoiceTaskText(spoken);
+      addTask({
+        title: parsed.title,
+        priority: quickPriority,
+        category: quickCategory,
+        dueDate: parsed.dueDate,
+      });
+      triggerHaptic('success');
+      showToast(`Added: ${parsed.title}`);
+    } catch (err) {
+      showToast(err?.message || 'Could not capture voice');
+    } finally {
+      setVoiceListening(false);
+    }
+  };
+
   const handleToggle = (task) => {
-    const doneNow = toggleTask(task.id);
-    if (doneNow) {
+    const wasTodayRemaining =
+      task.dueDate === today && !task.completed
+        ? tasks.filter((t) => t.dueDate === today && !t.completed).length
+        : 0;
+    const { toggledTo, spawnedNext } = toggleTask(task.id);
+    if (toggledTo) {
       setPopId(task.id);
       window.setTimeout(() => setPopId((prev) => (prev === task.id ? null : prev)), 500);
-      showToast('Mudichu! Task done');
+      if (wasTodayRemaining === 1 && !spawnedNext) {
+        setShowConfetti(true);
+        showToast('All tasks for today finished!');
+      } else if (spawnedNext) {
+        showToast(`Done! Next ${getRepeatLabel(task.repeat).toLowerCase()} scheduled`);
+      } else {
+        showToast('Mudichu! Task done');
+      }
     }
   };
 
@@ -252,6 +363,28 @@ export default function App() {
           </div>
 
           <div className="topbar-actions">
+            <button
+              type="button"
+              className="theme-chip-btn"
+              onClick={() => setStatsOpen(true)}
+              title="Streaks & Stats"
+              aria-label="Streaks"
+            >
+              <Flame size={16} />
+              {streakStats.currentStreak > 0 && (
+                <span className="streak-num">{streakStats.currentStreak}</span>
+              )}
+            </button>
+            <button
+              type="button"
+              className="theme-chip-btn"
+              onClick={() => setLockOpen(true)}
+              title="App Lock"
+              aria-label="App Lock"
+            >
+              <Lock size={16} />
+              {lockSettings.enabled && <span className="bell-dot" />}
+            </button>
             <button
               type="button"
               className="theme-chip-btn"
@@ -327,6 +460,16 @@ export default function App() {
               value={quickTitle}
               onChange={(e) => setQuickTitle(e.target.value)}
             />
+            <button
+              type="button"
+              className={`icon-btn-flat ${voiceListening ? 'pinned-active' : ''}`}
+              onClick={handleVoiceQuickAdd}
+              disabled={voiceListening}
+              title="Voice quick-add"
+              aria-label="Voice quick-add"
+            >
+              <Mic size={18} />
+            </button>
             <button type="submit" className="btn btn-primary quick-submit" disabled={!quickTitle.trim()}>
               Add
             </button>
@@ -454,6 +597,29 @@ export default function App() {
           )}
         </div>
 
+        {/* Overdue Smart Reschedule Banner */}
+        {activeTab === 'today' && stats.overdueCount > 0 && (
+          <div className="overdue-banner">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+              <CalendarClock size={17} color="var(--danger)" />
+              <span>
+                <strong>{stats.overdueCount}</strong> overdue task{stats.overdueCount === 1 ? '' : 's'}
+              </span>
+            </div>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              style={{ height: 32, padding: '0 12px', fontSize: 12 }}
+              onClick={() => {
+                const moved = rescheduleOverdueToToday();
+                showToast(`Moved ${moved} task${moved === 1 ? '' : 's'} to Today`);
+              }}
+            >
+              Move all to Today
+            </button>
+          </div>
+        )}
+
         {/* Task List */}
         <main className="task-list">
           {filteredTasks.length === 0 ? (
@@ -492,13 +658,47 @@ export default function App() {
                 ? timerState.remainingSec
                 : (Number(task.timerMinutes) || 0) * 60;
 
+              const dx = swipeState.id === task.id ? swipeState.dx : 0;
+
               return (
-                <article
-                  key={task.id}
-                  className={`task-card ${task.completed ? 'completed' : ''} ${
-                    popId === task.id ? 'just-done' : ''
-                  }`}
-                >
+                <div key={task.id} className="swipe-row">
+                  <div className="swipe-bg">
+                    <span className="swipe-hint left">✓ Done</span>
+                    <span className="swipe-hint right">⏭ Tomorrow</span>
+                  </div>
+                  <article
+                    className={`task-card ${task.completed ? 'completed' : ''} ${
+                      popId === task.id ? 'just-done' : ''
+                    }`}
+                    style={dx ? { transform: `translateX(${dx}px)`, transition: 'none' } : undefined}
+                    onTouchStart={(e) => {
+                      const t = e.touches?.[0];
+                      if (!t) return;
+                      touchStartRef.current = { id: task.id, x: t.clientX, y: t.clientY };
+                    }}
+                    onTouchMove={(e) => {
+                      const start = touchStartRef.current;
+                      const t = e.touches?.[0];
+                      if (!start || !t || start.id !== task.id) return;
+                      const diffX = t.clientX - start.x;
+                      const diffY = t.clientY - start.y;
+                      if (Math.abs(diffX) > Math.abs(diffY) && Math.abs(diffX) > 12) {
+                        setSwipeState({ id: task.id, dx: Math.max(-110, Math.min(110, diffX)) });
+                      }
+                    }}
+                    onTouchEnd={() => {
+                      if (swipeState.id === task.id) {
+                        if (swipeState.dx > 72 && !task.completed) {
+                          handleToggle(task);
+                        } else if (swipeState.dx < -72 && !task.completed) {
+                          snoozeToTomorrow(task.id);
+                          showToast('Snoozed to Tomorrow');
+                        }
+                      }
+                      touchStartRef.current = null;
+                      setSwipeState({ id: null, dx: 0 });
+                    }}
+                  >
                   <button
                     type="button"
                     className={`check-circle ${task.completed ? 'checked' : ''}`}
@@ -545,6 +745,13 @@ export default function App() {
                           <Calendar size={10} />
                           {overdue ? `Overdue • ${formatDueLabel(task.dueDate)}` : formatDueLabel(task.dueDate)}
                           {task.reminderTime ? ` • ${task.reminderTime}` : ''}
+                        </span>
+                      )}
+
+                      {task.repeat && task.repeat !== 'none' && (
+                        <span className="mini-chip sub-chip">
+                          <Repeat size={10} />
+                          {getRepeatLabel(task.repeat)}
                         </span>
                       )}
 
@@ -633,6 +840,7 @@ export default function App() {
                     </button>
                   </div>
                 </article>
+                </div>
               );
             })
           )}
@@ -669,6 +877,34 @@ export default function App() {
           showToast('Synced with cloud');
         }}
       />
+
+      <StatsModal
+        isOpen={statsOpen}
+        onClose={() => setStatsOpen(false)}
+        streakStats={streakStats}
+      />
+
+      <AppLockSettingsModal
+        isOpen={lockOpen}
+        onClose={() => setLockOpen(false)}
+        lockSettings={lockSettings}
+        biometricAvailable={biometricAvailable}
+        onSaveLock={(next) => {
+          setLockSettings(next);
+          showToast(next.enabled ? 'App Lock enabled' : 'App Lock disabled');
+        }}
+      />
+
+      {!showSplash && locked && lockSettings.enabled && (
+        <LockScreenOverlay
+          expectedPin={lockSettings.pin}
+          useBiometric={lockSettings.useBiometric && biometricAvailable}
+          onUnlock={() => setLocked(false)}
+          onTryBiometric={handleTryBiometric}
+        />
+      )}
+
+      <ConfettiBurst active={showConfetti} onDone={() => setShowConfetti(false)} />
 
       {editorOpen && (
         <div className="editor-overlay">

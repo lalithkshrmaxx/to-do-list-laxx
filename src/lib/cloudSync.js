@@ -11,6 +11,7 @@ function taskToRow(task, userId) {
     due_date: task.dueDate || '',
     reminder_time: task.reminderTime || '',
     timer_minutes: Math.max(0, Math.min(480, Number(task.timerMinutes) || 0)),
+    repeat: task.repeat || 'none',
     pinned: Boolean(task.pinned),
     completed: Boolean(task.completed),
     completed_at: task.completedAt || null,
@@ -29,6 +30,7 @@ function rowToTask(row) {
     dueDate: row.due_date || '',
     reminderTime: row.reminder_time || '',
     timerMinutes: Number(row.timer_minutes) || 0,
+    repeat: row.repeat || 'none',
     pinned: Boolean(row.pinned),
     completed: Boolean(row.completed),
     completedAt: row.completed_at ? Number(row.completed_at) : null,
@@ -42,7 +44,7 @@ export async function fetchCloudTodoState(userId) {
   const [tasksRes, settingsRes] = await Promise.all([
     supabase
       .from('tasks')
-      .select('id, title, note, category, priority, due_date, reminder_time, timer_minutes, pinned, completed, completed_at, created_at, subtasks')
+      .select('id, title, note, category, priority, due_date, reminder_time, timer_minutes, repeat, pinned, completed, completed_at, created_at, subtasks')
       .eq('user_id', userId)
       .order('created_at', { ascending: false }),
     supabase

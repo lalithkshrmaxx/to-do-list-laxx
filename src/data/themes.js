@@ -67,3 +67,15 @@ export function getPriority(id) {
 export function getTheme(id) {
   return THEMES.find((t) => t.id === id) || THEMES[0];
 }
+
+export const REPEAT_OPTIONS = [
+  { id: 'none', label: 'Once' },
+  { id: 'daily', label: 'Daily' },
+  { id: 'weekdays', label: 'Weekdays' },
+  { id: 'weekly', label: 'Weekly' },
+  { id: 'monthly', label: 'Monthly' },
+];
+
+export function getRepeatLabel(id) {
+  return (REPEAT_OPTIONS.find((r) => r.id === id) || REPEAT_OPTIONS[0]).label;
+}

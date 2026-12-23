@@ -1,5 +1,10 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { createStarterTasks, getTodayISO } from '../data/seedTasks.js';
+import {
+  createStarterTasks,
+  getTodayISO,
+  getOffsetISO,
+  getNextRecurringDate,
+} from '../data/seedTasks.js';
 import { getTheme } from '../data/themes.js';
 import {
   checkReminderPermission,
@@ -17,12 +22,15 @@ import {
   clearCloudCompletedTasks,
   upsertCloudReminderSettings,
 } from '../lib/cloudSync.js';
+import { syncAndroidWidget, triggerHaptic } from '../lib/mudichuBridge.js';
 
 const STORAGE_KEYS = {
   tasks: 'mudichu_tasks_v1',
   theme: 'mudichu_theme_v1',
   reminders: 'mudichu_reminders_v1',
   timers: 'mudichu_timers_v1',
+  history: 'mudichu_history_v1',
+  lock: 'mudichu_lock_v1',
 };
 
 const DEFAULT_REMINDERS = {
@@ -67,8 +75,35 @@ export function useTodoStore(user) {
 
   const [timers, setTimers] = useState(() => loadJSON(STORAGE_KEYS.timers, {}));
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [history, setHistory] = useState(() => loadJSON(STORAGE_KEYS.history, {}));
+  const [lockSettings, setLockSettings] = useState(() => ({
+    enabled: false,
+    pin: '',
+    useBiometric: false,
+    ...loadJSON(STORAGE_KEYS.lock, {}),
+  }));
   const remindersRef = useRef(reminderSettings);
   remindersRef.current = reminderSettings;
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.history, JSON.stringify(history));
+    } catch {
+      // ignore
+    }
+  }, [history]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.lock, JSON.stringify(lockSettings));
+    } catch {
+      // ignore
+    }
+  }, [lockSettings]);
+
+  useEffect(() => {
+    syncAndroidWidget(tasks).catch(() => {});
+  }, [tasks]);
 
   const runSync = useCallback(
     async (task) => {
@@ -172,6 +207,7 @@ export function useTodoStore(user) {
       dueDate: payload.dueDate ?? getTodayISO(),
       reminderTime: payload.reminderTime || '',
       timerMinutes: Math.max(0, Number(payload.timerMinutes) || 0),
+      repeat: payload.repeat || 'none',
       pinned: Boolean(payload.pinned),
       completed: false,
       completedAt: null,
@@ -216,8 +252,10 @@ export function useTodoStore(user) {
     (id) => {
       let toggledTo = false;
       let updated = null;
-      setTasks((prev) =>
-        prev.map((t) => {
+      let spawnedNext = null;
+
+      setTasks((prev) => {
+        const list = prev.map((t) => {
           if (t.id !== id) return t;
           toggledTo = !t.completed;
           updated = {
@@ -225,17 +263,83 @@ export function useTodoStore(user) {
             completed: toggledTo,
             completedAt: toggledTo ? Date.now() : null,
           };
+          if (toggledTo && t.repeat && t.repeat !== 'none') {
+            const nextDue = getNextRecurringDate(t.dueDate, t.repeat);
+            spawnedNext = {
+              ...t,
+              id: `t-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              dueDate: nextDue,
+              completed: false,
+              completedAt: null,
+              createdAt: Date.now(),
+              subtasks: (t.subtasks || []).map((s) => ({ ...s, done: false })),
+            };
+          }
+          return updated;
+        });
+        return spawnedNext ? [spawnedNext, ...list] : list;
+      });
+
+      if (toggledTo) {
+        triggerHaptic('success');
+        cancelTaskTimerNotification(id).catch(() => {});
+        const today = getTodayISO();
+        setHistory((prev) => ({
+          ...prev,
+          [today]: (prev[today] || 0) + 1,
+        }));
+      } else {
+        triggerHaptic('light');
+      }
+
+      if (userId && updated) {
+        const toSync = spawnedNext ? [updated, spawnedNext] : [updated];
+        runSync(() => upsertCloudTasksBulk(userId, toSync));
+      }
+      return { toggledTo, spawnedNext };
+    },
+    [userId, runSync]
+  );
+
+  const snoozeToTomorrow = useCallback(
+    (id) => {
+      const tomorrow = getOffsetISO(1);
+      let updated = null;
+      setTasks((prev) =>
+        prev.map((t) => {
+          if (t.id !== id) return t;
+          updated = { ...t, dueDate: tomorrow };
           return updated;
         })
       );
+      triggerHaptic('medium');
       if (userId && updated) {
         const snap = updated;
         runSync(() => upsertCloudTask(userId, snap));
       }
-      return toggledTo;
     },
     [userId, runSync]
   );
+
+  const rescheduleOverdueToToday = useCallback(() => {
+    const today = getTodayISO();
+    const changed = [];
+    setTasks((prev) =>
+      prev.map((t) => {
+        if (!t.completed && t.dueDate && t.dueDate < today) {
+          const next = { ...t, dueDate: today };
+          changed.push(next);
+          return next;
+        }
+        return t;
+      })
+    );
+    triggerHaptic('medium');
+    if (userId && changed.length > 0) {
+      runSync(() => upsertCloudTasksBulk(userId, changed));
+    }
+    return changed.length;
+  }, [userId, runSync]);
 
   const togglePin = useCallback(
     (id) => {
@@ -411,6 +515,9 @@ export function useTodoStore(user) {
     setThemeId,
     reminderSettings,
     reminderPermission,
+    history,
+    lockSettings,
+    setLockSettings,
     timers,
     nowMs,
     startTaskTimer,
@@ -422,6 +529,8 @@ export function useTodoStore(user) {
     addTask,
     updateTask,
     toggleTask,
+    snoozeToTomorrow,
+    rescheduleOverdueToToday,
     togglePin,
     toggleSubtask,
     deleteTask,

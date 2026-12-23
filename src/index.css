@@ -1626,3 +1626,231 @@ button {
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
+
+.streak-num {
+  font-size: 12px;
+  font-weight: 800;
+}
+
+/* Overdue Banner */
+.overdue-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: var(--danger-soft);
+  border: 1px solid color-mix(in srgb, var(--danger) 28%, transparent);
+  font-size: 13px;
+}
+
+/* Swipe Gesture Wrapper */
+.swipe-row {
+  position: relative;
+  border-radius: 16px;
+  overflow: hidden;
+}
+
+.swipe-bg {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, #2563eb 0%, #2563eb 50%, #0284c7 50%, #0284c7 100%);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 20px;
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.task-card {
+  position: relative;
+  z-index: 1;
+}
+
+/* Stats Modal */
+.stats-mini-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.stats-mini-card {
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 12px 8px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.stats-mini-card strong {
+  font-size: 20px;
+  font-weight: 800;
+}
+
+.stats-mini-card span {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.weekly-chart-box {
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 14px;
+}
+
+.weekly-chart-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 13px;
+  margin-bottom: 12px;
+}
+
+.weekly-chart-head span {
+  color: var(--text-muted);
+}
+
+.weekly-bars {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 8px;
+  height: 110px;
+  align-items: end;
+}
+
+.weekly-bar-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  height: 100%;
+}
+
+.weekly-bar-val {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--primary);
+  min-height: 14px;
+}
+
+.weekly-bar-track {
+  flex: 1;
+  width: 100%;
+  max-width: 24px;
+  background: var(--surface);
+  border-radius: 999px;
+  display: flex;
+  align-items: flex-end;
+  overflow: hidden;
+}
+
+.weekly-bar-fill {
+  width: 100%;
+  border-radius: 999px;
+  background: rgba(37, 99, 235, 0.35);
+}
+
+.weekly-bar-fill.today {
+  background: var(--primary);
+}
+
+.weekly-bar-lbl {
+  font-size: 11px;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.weekly-bar-lbl.today {
+  color: var(--primary);
+  font-weight: 800;
+}
+
+/* App Lock Overlay */
+.lock-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 190;
+  background: var(--splash-bg);
+  display: grid;
+  place-items: center;
+  padding: 20px;
+}
+
+.lock-card {
+  width: 100%;
+  max-width: 340px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+  border-radius: 24px;
+  padding: 26px 22px;
+  text-align: center;
+  box-shadow: var(--shadow-lg);
+}
+
+.lock-card h2 {
+  margin: 0 0 4px;
+  font-size: 20px;
+  font-weight: 800;
+}
+
+.lock-card p {
+  margin: 0 0 18px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.pin-dots {
+  display: flex;
+  justify-content: center;
+  gap: 14px;
+  margin-bottom: 22px;
+}
+
+.pin-dot {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  border: 2px solid var(--border-strong);
+  transition: all 0.15s ease;
+}
+
+.pin-dot.filled {
+  background: var(--primary);
+  border-color: var(--primary);
+  transform: scale(1.1);
+}
+
+.pin-pad {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+
+.pin-key {
+  height: 52px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface-muted);
+  font-size: 19px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+}
+
+.pin-key:active {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.pin-key.alt {
+  font-size: 16px;
+  color: var(--primary);
+}

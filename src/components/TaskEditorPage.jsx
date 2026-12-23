@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
-import { ArrowLeft, Plus, Trash2, Pin, Calendar, Clock } from 'lucide-react';
-import { CATEGORIES, PRIORITIES } from '../data/themes.js';
+import { ArrowLeft, Plus, Trash2, Pin, Calendar, Clock, Repeat } from 'lucide-react';
+import { CATEGORIES, PRIORITIES, REPEAT_OPTIONS } from '../data/themes.js';
 import { getTodayISO, getOffsetISO } from '../data/seedTasks.js';
 
 export function TaskEditorPage({ onBack, onSave, onDelete, initialTask }) {
@@ -11,6 +11,7 @@ export function TaskEditorPage({ onBack, onSave, onDelete, initialTask }) {
   const [dueDate, setDueDate] = useState(getTodayISO());
   const [reminderTime, setReminderTime] = useState('');
   const [timerMinutes, setTimerMinutes] = useState(0);
+  const [repeat, setRepeat] = useState('none');
   const [pinned, setPinned] = useState(false);
   const [subtasks, setSubtasks] = useState([]);
   const [newSubtask, setNewSubtask] = useState('');
@@ -25,6 +26,7 @@ export function TaskEditorPage({ onBack, onSave, onDelete, initialTask }) {
       setDueDate(initialTask.dueDate || getTodayISO());
       setReminderTime(initialTask.reminderTime || '');
       setTimerMinutes(Number(initialTask.timerMinutes) || 0);
+      setRepeat(initialTask.repeat || 'none');
       setPinned(Boolean(initialTask.pinned));
       setSubtasks(Array.isArray(initialTask.subtasks) ? initialTask.subtasks : []);
     } else {
@@ -35,6 +37,7 @@ export function TaskEditorPage({ onBack, onSave, onDelete, initialTask }) {
       setDueDate(getTodayISO());
       setReminderTime('');
       setTimerMinutes(0);
+      setRepeat('none');
       setPinned(false);
       setSubtasks([]);
     }
@@ -71,6 +74,7 @@ export function TaskEditorPage({ onBack, onSave, onDelete, initialTask }) {
       dueDate,
       reminderTime,
       timerMinutes,
+      repeat,
       pinned,
       subtasks,
     });
@@ -165,6 +169,24 @@ export function TaskEditorPage({ onBack, onSave, onDelete, initialTask }) {
                 aria-label="Pick reminder time"
               />
             </div>
+          </div>
+        </div>
+
+        <div className="field">
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <Repeat size={13} /> Repeat Habit
+          </label>
+          <div className="date-preset-row">
+            {REPEAT_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                className={`choice-pill ${repeat === opt.id ? 'active-blue' : ''}`}
+                onClick={() => setRepeat(opt.id)}
+              >
+                {opt.label}
+              </button>
+            ))}
           </div>
         </div>
 
