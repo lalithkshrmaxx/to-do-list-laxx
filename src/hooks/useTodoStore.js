@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { createStarterTasks, getTodayISO } from '../data/seedTasks.js';
 import { getTheme } from '../data/themes.js';
 import {
@@ -9,6 +9,14 @@ import {
   cancelTaskTimerNotification,
   notifyTimerFinishedInBrowser,
 } from '../lib/reminders.js';
+import {
+  fetchCloudTodoState,
+  upsertCloudTask,
+  upsertCloudTasksBulk,
+  deleteCloudTask,
+  clearCloudCompletedTasks,
+  upsertCloudReminderSettings,
+} from '../lib/cloudSync.js';
 
 const STORAGE_KEYS = {
   tasks: 'mudichu_tasks_v1',
@@ -31,11 +39,15 @@ function loadJSON(key, fallback) {
   }
 }
 
-export function useTodoStore() {
+export function useTodoStore(user) {
+  const userId = user?.id || null;
   const [tasks, setTasks] = useState(() => {
     const saved = loadJSON(STORAGE_KEYS.tasks, null);
     return Array.isArray(saved) ? saved : createStarterTasks();
   });
+  const [syncStatus, setSyncStatus] = useState(userId ? 'syncing' : 'local');
+  const tasksRef = useRef(tasks);
+  tasksRef.current = tasks;
 
   const [themeId, setThemeId] = useState(() => {
     try {
@@ -55,6 +67,54 @@ export function useTodoStore() {
 
   const [timers, setTimers] = useState(() => loadJSON(STORAGE_KEYS.timers, {}));
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const remindersRef = useRef(reminderSettings);
+  remindersRef.current = reminderSettings;
+
+  const runSync = useCallback(
+    async (task) => {
+      if (!userId) return;
+      setSyncStatus('syncing');
+      try {
+        await task();
+        setSyncStatus('synced');
+      } catch {
+        setSyncStatus('error');
+      }
+    },
+    [userId]
+  );
+
+  const syncNow = useCallback(
+    async (mergeLocalIfEmpty = false) => {
+      if (!userId) return;
+      setSyncStatus('syncing');
+      try {
+        const cloud = await fetchCloudTodoState(userId);
+        if (cloud.tasks.length > 0) {
+          setTasks(cloud.tasks);
+        } else if (mergeLocalIfEmpty && tasksRef.current.length > 0) {
+          await upsertCloudTasksBulk(userId, tasksRef.current);
+        }
+        if (cloud.reminderSettings) {
+          setReminderSettings(cloud.reminderSettings);
+        } else if (mergeLocalIfEmpty) {
+          await upsertCloudReminderSettings(userId, remindersRef.current);
+        }
+        setSyncStatus('synced');
+      } catch {
+        setSyncStatus('error');
+      }
+    },
+    [userId]
+  );
+
+  useEffect(() => {
+    if (!userId) {
+      setSyncStatus('local');
+      return;
+    }
+    syncNow(true);
+  }, [userId, syncNow]);
 
   useEffect(() => {
     try {
@@ -119,87 +179,145 @@ export function useTodoStore() {
       subtasks: Array.isArray(payload.subtasks) ? payload.subtasks : [],
     };
     setTasks((prev) => [next, ...prev]);
+    if (userId) runSync(() => upsertCloudTask(userId, next));
     return next;
-  }, []);
+  }, [userId, runSync]);
 
-  const updateTask = useCallback((id, updates) => {
-    setTasks((prev) =>
-      prev.map((t) => {
-        if (t.id !== id) return t;
-        return {
-          ...t,
-          ...updates,
-          title:
-            updates.title !== undefined
-              ? String(updates.title).trim().slice(0, 140) || t.title
-              : t.title,
-          note:
-            updates.note !== undefined
-              ? String(updates.note).trim().slice(0, 600)
-              : t.note,
-        };
-      })
-    );
-  }, []);
+  const updateTask = useCallback(
+    (id, updates) => {
+      let updated = null;
+      setTasks((prev) =>
+        prev.map((t) => {
+          if (t.id !== id) return t;
+          updated = {
+            ...t,
+            ...updates,
+            title:
+              updates.title !== undefined
+                ? String(updates.title).trim().slice(0, 140) || t.title
+                : t.title,
+            note:
+              updates.note !== undefined
+                ? String(updates.note).trim().slice(0, 600)
+                : t.note,
+          };
+          return updated;
+        })
+      );
+      if (userId && updated) {
+        const snap = updated;
+        runSync(() => upsertCloudTask(userId, snap));
+      }
+    },
+    [userId, runSync]
+  );
 
-  const toggleTask = useCallback((id) => {
-    let toggledTo = false;
-    setTasks((prev) =>
-      prev.map((t) => {
-        if (t.id !== id) return t;
-        toggledTo = !t.completed;
-        return {
-          ...t,
-          completed: toggledTo,
-          completedAt: toggledTo ? Date.now() : null,
-        };
-      })
-    );
-    return toggledTo;
-  }, []);
+  const toggleTask = useCallback(
+    (id) => {
+      let toggledTo = false;
+      let updated = null;
+      setTasks((prev) =>
+        prev.map((t) => {
+          if (t.id !== id) return t;
+          toggledTo = !t.completed;
+          updated = {
+            ...t,
+            completed: toggledTo,
+            completedAt: toggledTo ? Date.now() : null,
+          };
+          return updated;
+        })
+      );
+      if (userId && updated) {
+        const snap = updated;
+        runSync(() => upsertCloudTask(userId, snap));
+      }
+      return toggledTo;
+    },
+    [userId, runSync]
+  );
 
-  const togglePin = useCallback((id) => {
-    setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, pinned: !t.pinned } : t)));
-  }, []);
+  const togglePin = useCallback(
+    (id) => {
+      let updated = null;
+      setTasks((prev) =>
+        prev.map((t) => {
+          if (t.id !== id) return t;
+          updated = { ...t, pinned: !t.pinned };
+          return updated;
+        })
+      );
+      if (userId && updated) {
+        const snap = updated;
+        runSync(() => upsertCloudTask(userId, snap));
+      }
+    },
+    [userId, runSync]
+  );
 
-  const toggleSubtask = useCallback((taskId, subtaskId) => {
-    setTasks((prev) =>
-      prev.map((t) => {
-        if (t.id !== taskId) return t;
-        return {
-          ...t,
-          subtasks: (t.subtasks || []).map((st) =>
-            st.id === subtaskId ? { ...st, done: !st.done } : st
-          ),
-        };
-      })
-    );
-  }, []);
+  const toggleSubtask = useCallback(
+    (taskId, subtaskId) => {
+      let updated = null;
+      setTasks((prev) =>
+        prev.map((t) => {
+          if (t.id !== taskId) return t;
+          updated = {
+            ...t,
+            subtasks: (t.subtasks || []).map((st) =>
+              st.id === subtaskId ? { ...st, done: !st.done } : st
+            ),
+          };
+          return updated;
+        })
+      );
+      if (userId && updated) {
+        const snap = updated;
+        runSync(() => upsertCloudTask(userId, snap));
+      }
+    },
+    [userId, runSync]
+  );
 
-  const deleteTask = useCallback((id) => {
-    let removed = null;
-    setTasks((prev) => {
-      removed = prev.find((t) => t.id === id) || null;
-      return prev.filter((t) => t.id !== id);
-    });
-    return removed;
-  }, []);
+  const deleteTask = useCallback(
+    (id) => {
+      let removed = null;
+      setTasks((prev) => {
+        removed = prev.find((t) => t.id === id) || null;
+        return prev.filter((t) => t.id !== id);
+      });
+      if (userId) runSync(() => deleteCloudTask(userId, id));
+      return removed;
+    },
+    [userId, runSync]
+  );
 
-  const restoreTask = useCallback((task) => {
-    if (!task) return;
-    setTasks((prev) => {
-      if (prev.some((t) => t.id === task.id)) return prev;
-      return [task, ...prev];
-    });
-  }, []);
+  const restoreTask = useCallback(
+    (task) => {
+      if (!task) return;
+      setTasks((prev) => {
+        if (prev.some((t) => t.id === task.id)) return prev;
+        return [task, ...prev];
+      });
+      if (userId) runSync(() => upsertCloudTask(userId, task));
+    },
+    [userId, runSync]
+  );
 
   const clearCompleted = useCallback(() => {
     setTasks((prev) => prev.filter((t) => !t.completed));
-  }, []);
+    if (userId) runSync(() => clearCloudCompletedTasks(userId));
+  }, [userId, runSync]);
 
-  const updateReminderSettings = useCallback((partial) => {
-    setReminderSettings((prev) => ({ ...prev, ...partial }));
-  }, []);
+  const updateReminderSettings = useCallback(
+    (partial) => {
+      setReminderSettings((prev) => {
+        const next = { ...prev, ...partial };
+        if (userId) runSync(() => upsertCloudReminderSettings(userId, next));
+        return next;
+      });
+    },
+    [userId, runSync]
+  );
 
   const askReminderPermission = useCallback(async () => {
     const granted = await requestReminderPermission();
@@ -287,6 +405,8 @@ export function useTodoStore() {
 
   return {
     tasks,
+    syncStatus,
+    syncNow,
     themeId,
     setThemeId,
     reminderSettings,

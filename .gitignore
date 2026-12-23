@@ -8,6 +8,8 @@ release
 *.aab
 *.jks
 *.keystore
+android/keystore.properties
+android/local.properties
 .env
 .env.*
 !.env.example

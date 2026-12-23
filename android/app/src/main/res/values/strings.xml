@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Mudichu</string>
+    <string name="title_activity_main">Mudichu</string>
+    <string name="package_name">com.mudichu.todo</string>
+    <string name="custom_url_scheme">com.mudichu.todo</string>
+</resources>

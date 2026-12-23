@@ -17,14 +17,17 @@ import {
   Timer,
   Play,
   Pause,
+  User,
 } from 'lucide-react';
 import { useTodoStore } from './hooks/useTodoStore.js';
+import { useAuth } from './hooks/useAuth.js';
 import { CATEGORIES, PRIORITIES, getCategory, getPriority } from './data/themes.js';
 import { formatDueLabel, getTodayISO, isOverdue } from './data/seedTasks.js';
 import { SplashIntro } from './components/SplashIntro.jsx';
 import { TaskEditorPage } from './components/TaskEditorPage.jsx';
 import { ProgressRing } from './components/ProgressRing.jsx';
 import { ReminderModal } from './components/ReminderModal.jsx';
+import { AccountModal } from './components/AccountModal.jsx';
 
 const TABS = [
   { id: 'today', label: 'Today', icon: Sparkles },
@@ -45,8 +48,34 @@ function formatTimer(seconds) {
 }
 
 export default function App() {
+  const [toast, setToast] = useState(null);
+  const toastTimerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  const showToast = useCallback((message, undoTask = null) => {
+    setToast({ message, undoTask });
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), undoTask ? 4200 : 2200);
+  }, []);
+
+  const {
+    user,
+    authBusy,
+    signInWithEmail,
+    signUpWithEmail,
+    signInWithGoogle,
+    signOut,
+  } = useAuth(showToast);
+
   const {
     tasks,
+    syncStatus,
+    syncNow,
     reminderSettings,
     reminderPermission,
     timers,
@@ -65,7 +94,7 @@ export default function App() {
     deleteTask,
     restoreTask,
     clearCompleted,
-  } = useTodoStore();
+  } = useTodoStore(user);
 
   const [showSplash, setShowSplash] = useState(true);
   const [activeTab, setActiveTab] = useState('today');
@@ -77,25 +106,12 @@ export default function App() {
   const [quickPriority, setQuickPriority] = useState('medium');
   const [quickCategory, setQuickCategory] = useState('personal');
   const [reminderOpen, setReminderOpen] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingTask, setEditingTask] = useState(null);
   const [popId, setPopId] = useState(null);
-  const [toast, setToast] = useState(null);
 
-  const toastTimerRef = useRef(null);
   const today = getTodayISO();
-
-  useEffect(() => {
-    return () => {
-      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    };
-  }, []);
-
-  const showToast = useCallback((message, undoTask = null) => {
-    setToast({ message, undoTask });
-    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToast(null), undoTask ? 4200 : 2200);
-  }, []);
 
   useEffect(() => {
     return tickTimers((finishedTask) => {
@@ -236,6 +252,16 @@ export default function App() {
           </div>
 
           <div className="topbar-actions">
+            <button
+              type="button"
+              className="theme-chip-btn"
+              onClick={() => setAccountOpen(true)}
+              title={user ? 'Cloud Account' : 'Sign In & Sync'}
+              aria-label="Account"
+            >
+              <User size={16} />
+              {user && <span className="bell-dot" />}
+            </button>
             <button
               type="button"
               className="theme-chip-btn"
@@ -625,6 +651,22 @@ export default function App() {
         onUpdateSettings={(partial) => {
           updateReminderSettings(partial);
           showToast('Reminder saved');
+        }}
+      />
+
+      <AccountModal
+        isOpen={accountOpen}
+        onClose={() => setAccountOpen(false)}
+        user={user}
+        authBusy={authBusy}
+        syncStatus={syncStatus}
+        onSignInEmail={signInWithEmail}
+        onSignUpEmail={signUpWithEmail}
+        onSignInGoogle={signInWithGoogle}
+        onSignOut={signOut}
+        onSyncNow={async () => {
+          await syncNow(false);
+          showToast('Synced with cloud');
         }}
       />
 
