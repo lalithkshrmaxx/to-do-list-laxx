@@ -1854,3 +1854,21 @@ button {
   font-size: 16px;
   color: var(--primary);
 }
+
+.splash-credit {
+  margin: 8px 0 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--primary);
+  opacity: 0;
+  transform: translateY(10px);
+  animation: creditFadeIn 0.45s cubic-bezier(0.22, 1, 0.36, 1) 1.54s forwards;
+}
+
+@keyframes creditFadeIn {
+  to {
+    opacity: 0.9;
+    transform: translateY(0);
+  }
+}

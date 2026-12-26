@@ -17,8 +17,8 @@ export function SplashIntro({ onDone }) {
   const [exiting, setExiting] = useState(false);
 
   useEffect(() => {
-    const exitTimer = window.setTimeout(() => setExiting(true), 2050);
-    const doneTimer = window.setTimeout(() => onDone?.(), 2550);
+    const exitTimer = window.setTimeout(() => setExiting(true), 2250);
+    const doneTimer = window.setTimeout(() => onDone?.(), 2750);
     return () => {
       window.clearTimeout(exitTimer);
       window.clearTimeout(doneTimer);
@@ -99,6 +99,7 @@ export function SplashIntro({ onDone }) {
             </span>
           ))}
         </h1>
+        <p className="splash-credit">by Lalith Kishore</p>
       </div>
     </div>
   );

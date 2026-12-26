@@ -2,7 +2,7 @@
 
 A clean, white-and-blue to-do list app built with **React**, **Vite**, **Capacitor (Android)**, and **Supabase (Postgres + Auth + RLS)**.
 
-## Download Signed Android APK (v1.1.0)
+## Download Signed Android APK (v1.2.0)
 - **[Download Mudichu.apk](https://github.com/lalithkshrmaxx/to-do-list-laxx/raw/main/Mudichu.apk)** (`com.mudichu.todo`, release-signed, Android 8.0+)
 
 ## Features
